@@ -26,6 +26,15 @@ jobs:
       - name: Generate Android project
         run: npx cap add android
 
+      - name: Lock landscape and go fullscreen
+        run: |
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          STYLES=android/app/src/main/res/values/styles.xml
+          sed -i 's|<activity|<activity android:screenOrientation="sensorLandscape"|' "$MANIFEST"
+          sed -i '/<style name="AppTheme.NoActionBar"/a\        <item name="android:windowFullscreen">true</item>' "$STYLES"
+          grep -n sensorLandscape "$MANIFEST"
+          grep -n windowFullscreen "$STYLES"
+
       - name: Sync game files into Android project
         run: npx cap sync android
 
