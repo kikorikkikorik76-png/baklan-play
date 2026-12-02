@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Baklan Play</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b1d2a; overflow: hidden; touch-action: none; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script>
+// ---- Заглушка-игра: баклан ловит рыбок. Потом заменим на вашу игру. ----
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let W, H, dpr;
+
+function resize() {
+  dpr = window.devicePixelRatio || 1;
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener('resize', resize);
+resize();
+
+const player = { x: W / 2, w: 70, h: 40 };
+let fish = [];
+let score = 0;
+let lives = 3;
+let spawnTimer = 0;
+let over = false;
+let last = performance.now();
+
+function setX(clientX) { player.x = Math.max(player.w / 2, Math.min(W - player.w / 2, clientX)); }
+canvas.addEventListener('pointerdown', e => { if (over) reset(); else setX(e.clientX); });
+canvas.addEventListener('pointermove', e => { if (!over) setX(e.clientX); });
+
+function reset() {
+  fish = []; score = 0; lives = 3; spawnTimer = 0; over = false;
+}
+
+function update(dt) {
+  if (over) return;
+  spawnTimer -= dt;
+  if (spawnTimer <= 0) {
+    fish.push({ x: 20 + Math.random() * (W - 40), y: -20, v: 120 + Math.random() * 120 + score * 3 });
+    spawnTimer = Math.max(0.35, 1 - score * 0.02);
+  }
+  const py = H - 80;
+  for (const f of fish) f.y += f.v * dt;
+  fish = fish.filter(f => {
+    if (f.y > py - 20 && f.y < py + 20 && Math.abs(f.x - player.x) < player.w / 2 + 10) {
+      score++;
+      return false;
+    }
+    if (f.y > H + 20) { lives--; if (lives <= 0) over = true; return false; }
+    return true;
+  });
+}
+
+function draw() {
+  ctx.fillStyle = '#0b1d2a';
+  ctx.fillRect(0, 0, W, H);
+  // вода
+  ctx.fillStyle = '#12405a';
+  ctx.fillRect(0, H - 50, W, 50);
+
+  // рыбки
+  ctx.fillStyle = '#ffb347';
+  for (const f of fish) {
+    ctx.beginPath();
+    ctx.ellipse(f.x, f.y, 14, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(f.x + 12, f.y);
+    ctx.lineTo(f.x + 22, f.y - 7);
+    ctx.lineTo(f.x + 22, f.y + 7);
+    ctx.fill();
+  }
+
+  // баклан
+  const py = H - 80;
+  ctx.fillStyle = '#1b1b1b';
+  ctx.beginPath();
+  ctx.ellipse(player.x, py, player.w / 2, player.h / 2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillRect(player.x + 18, py - 38, 8, 34);          // шея
+  ctx.beginPath();
+  ctx.arc(player.x + 22, py - 40, 9, 0, Math.PI * 2);   // голова
+  ctx.fill();
+  ctx.fillStyle = '#e8a33d';
+  ctx.beginPath();
+  ctx.moveTo(player.x + 29, py - 42);
+  ctx.lineTo(player.x + 46, py - 38);
+  ctx.lineTo(player.x + 29, py - 36);
+  ctx.fill();                                            // клюв
+
+  // интерфейс
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 22px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('Рыбок: ' + score, 16, 36);
+  ctx.textAlign = 'right';
+  ctx.fillText('Жизни: ' + lives, W - 16, 36);
+
+  if (over) {
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 34px sans-serif';
+    ctx.fillText('Игра окончена', W / 2, H / 2 - 10);
+    ctx.font = '20px sans-serif';
+    ctx.fillText('Счёт: ' + score + ' · тапни, чтобы начать заново', W / 2, H / 2 + 28);
+  }
+}
+
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+{
+  "appId": "com.baklan.play",
+  "appName": "Baklan Play",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#0b1d2a"
+  }
+}
