@@ -5,22 +5,39 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Baklan Play</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #0b1d2a; overflow: hidden; touch-action: none; }
+  html, body { margin: 0; height: 100%; background: #7ec8f0; overflow: hidden; touch-action: none; }
   canvas { display: block; width: 100%; height: 100%; }
 </style>
 </head>
 <body>
 <canvas id="game"></canvas>
 <script>
-// ---- Заглушка-игра: баклан ловит рыбок. Потом заменим на вашу игру. ----
+// ======================================================================
+//  СПРАЙТЫ. Положи картинки в папку www/assets/ и они подхватятся сами.
+//  Пока файлов нет, рисуются простые фигуры-заглушки.
+//    man.png      - человек (стоит ногами на нижнем краю картинки, смотрит вправо)
+//    eggplant.png - баклажан (шапочка сверху)
+// ======================================================================
+const SPRITES = {
+  man: 'assets/man.png',
+  eggplant: 'assets/eggplant.png',
+};
+const img = {};
+for (const k in SPRITES) {
+  const im = new Image();
+  im.onload = () => { img[k] = im; };
+  im.src = SPRITES[k];
+}
+
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
-let W, H, dpr;
+let W, H, U, dpr;           // U = 1% высоты экрана, все размеры считаем в ней
 
 function resize() {
   dpr = window.devicePixelRatio || 1;
   W = window.innerWidth;
   H = window.innerHeight;
+  U = H / 100;
   canvas.width = W * dpr;
   canvas.height = H * dpr;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -28,98 +45,288 @@ function resize() {
 window.addEventListener('resize', resize);
 resize();
 
-const player = { x: W / 2, w: 70, h: 40 };
-let fish = [];
-let score = 0;
-let lives = 3;
-let spawnTimer = 0;
-let over = false;
-let last = performance.now();
+// ---------- размеры человека (в U) ----------
+const LEG = 10, BODY = 12, HEAD_R = 5;
+const MAN_H = LEG + BODY + HEAD_R * 1.85;       // от ног до макушки
+const groundY = () => H * 0.78;
 
-function setX(clientX) { player.x = Math.max(player.w / 2, Math.min(W - player.w / 2, clientX)); }
-canvas.addEventListener('pointerdown', e => { if (over) reset(); else setX(e.clientX); });
-canvas.addEventListener('pointermove', e => { if (!over) setX(e.clientX); });
+// ---------- состояние ----------
+const man = { x: 0, vx: 0, phase: 0 };
+const egg = { x: 0, y: 0, vx: 0, vy: 0, angle: 0, spin: 0, t: 0, resting: false };
+let state = 'walk';          // walk -> fall -> hit
+let hitT = 0;
+let clouds = [];
+
+const G = () => 120 * U;                           // гравитация, px/с²
+const eggStartY = () => -6 * U;
+const impactY = () => groundY() - MAN_H * U - 3 * U;
+const fallTime = () => Math.sqrt(2 * (impactY() - eggStartY()) / G());
 
 function reset() {
-  fish = []; score = 0; lives = 3; spawnTimer = 0; over = false;
+  state = 'walk';
+  hitT = 0;
+  man.x = -8 * U;
+  man.vx = 0.15 * W;
+  man.phase = 0;
+  egg.resting = false;
+  egg.t = 0;
+}
+reset();
+for (let i = 0; i < 4; i++) clouds.push({ x: Math.random() * W, y: (8 + Math.random() * 22) * U, s: 0.7 + Math.random() * 0.8, v: 4 + Math.random() * 6 });
+
+canvas.addEventListener('pointerdown', reset);
+
+// ---------- логика ----------
+function update(dt) {
+  for (const c of clouds) { c.x += c.v * U * dt * 0.4; if (c.x > W + 20 * U) c.x = -20 * U; }
+
+  if (state === 'walk' || state === 'fall') {
+    man.x += man.vx * dt;
+    man.phase += dt * 9;
+  }
+
+  if (state === 'walk' && man.x >= W * 0.30) {
+    state = 'fall';
+    egg.t = 0;
+  }
+
+  if (state === 'fall') {
+    egg.t += dt;
+    const T = fallTime();
+    const p = Math.min(egg.t / T, 1);
+    egg.y = eggStartY() + 0.5 * G() * egg.t * egg.t;
+    egg.x = man.x + man.vx * (T - egg.t);          // целимся туда, где окажется голова
+    egg.angle = (1 - p) * 5.5;                     // крутится и к удару встаёт ровно
+    if (egg.t >= T) {
+      state = 'hit';
+      hitT = 0;
+      man.vx = 0;
+      egg.x = man.x;
+      egg.y = impactY();
+      const dir = Math.random() < 0.5 ? -1 : 1;
+      egg.vx = dir * (25 + Math.random() * 15) * U;
+      egg.vy = -65 * U;
+      egg.spin = dir * 9;
+      egg.angle = 0;
+    }
+  }
+
+  if (state === 'hit') {
+    hitT += dt;
+    if (!egg.resting) {
+      egg.vy += G() * dt;
+      egg.x += egg.vx * dt;
+      egg.y += egg.vy * dt;
+      egg.angle += egg.spin * dt;
+      const floor = groundY() - 3.5 * U;
+      if (egg.y >= floor) {
+        egg.y = floor;
+        egg.vy *= -0.45;
+        egg.vx *= 0.7;
+        egg.spin *= 0.6;
+        if (Math.abs(egg.vy) < 12 * U) { egg.vy = 0; egg.resting = true; }
+      }
+    }
+    if (hitT > 2.8) reset();     // зацикливаем, пока нет следующих сцен
+  }
 }
 
-function update(dt) {
-  if (over) return;
-  spawnTimer -= dt;
-  if (spawnTimer <= 0) {
-    fish.push({ x: 20 + Math.random() * (W - 40), y: -20, v: 120 + Math.random() * 120 + score * 3 });
-    spawnTimer = Math.max(0.35, 1 - score * 0.02);
+// ---------- рисование ----------
+function drawBackground() {
+  const g = ctx.createLinearGradient(0, 0, 0, groundY());
+  g.addColorStop(0, '#6fc0ee');
+  g.addColorStop(1, '#d8f1ff');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, groundY());
+
+  ctx.fillStyle = '#fff6b8';
+  ctx.beginPath(); ctx.arc(W * 0.86, 16 * U, 7 * U, 0, Math.PI * 2); ctx.fill();
+
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  for (const c of clouds) {
+    ctx.beginPath();
+    ctx.ellipse(c.x, c.y, 9 * U * c.s, 3.2 * U * c.s, 0, 0, Math.PI * 2);
+    ctx.ellipse(c.x - 5 * U * c.s, c.y + 1 * U * c.s, 5 * U * c.s, 2.6 * U * c.s, 0, 0, Math.PI * 2);
+    ctx.ellipse(c.x + 5 * U * c.s, c.y + 1 * U * c.s, 6 * U * c.s, 2.8 * U * c.s, 0, 0, Math.PI * 2);
+    ctx.fill();
   }
-  const py = H - 80;
-  for (const f of fish) f.y += f.v * dt;
-  fish = fish.filter(f => {
-    if (f.y > py - 20 && f.y < py + 20 && Math.abs(f.x - player.x) < player.w / 2 + 10) {
-      score++;
-      return false;
+
+  ctx.fillStyle = '#6cc04a';
+  ctx.fillRect(0, groundY(), W, H - groundY());
+  ctx.fillStyle = '#58a63b';
+  ctx.fillRect(0, groundY(), W, 2 * U);
+}
+
+function drawEggShadow() {
+  if (state !== 'fall') return;
+  const p = Math.min(egg.t / fallTime(), 1);
+  ctx.fillStyle = 'rgba(0,0,0,' + (0.08 + 0.25 * p) + ')';
+  ctx.beginPath();
+  ctx.ellipse(egg.x, groundY() + 2.5 * U, (1 + 4.5 * p) * U, (0.4 + 1.2 * p) * U, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function manSquash() {
+  if (state !== 'hit') return 1;
+  return 1 - 0.35 * Math.exp(-5 * hitT) * Math.cos(16 * hitT);
+}
+
+function drawMan() {
+  const sy = manSquash();
+  const sx = 1 + (1 - sy) * 0.7;
+  const stunned = state === 'hit';
+  const walking = !stunned;
+
+  // тень
+  ctx.fillStyle = 'rgba(0,0,0,0.22)';
+  ctx.beginPath(); ctx.ellipse(man.x, groundY() + 2.5 * U, 6 * U * sx, 1.4 * U, 0, 0, Math.PI * 2); ctx.fill();
+
+  ctx.save();
+  ctx.translate(man.x, groundY());
+  ctx.scale(sx, sy);
+  const bob = walking ? -Math.abs(Math.sin(man.phase)) * 0.8 * U : 0;
+
+  if (img.man) {
+    const h = MAN_H * U;
+    ctx.drawImage(img.man, -h * img.man.width / img.man.height / 2, -h + bob, h * img.man.width / img.man.height, h);
+    ctx.restore();
+    return;
+  }
+
+  ctx.translate(0, bob);
+  ctx.lineCap = 'round';
+  const hipY = -LEG * U, shY = hipY - BODY * U;
+
+  // ноги
+  ctx.strokeStyle = '#2c3e70';
+  ctx.lineWidth = 2.6 * U;
+  for (const off of [0, Math.PI]) {
+    const s = walking ? Math.sin(man.phase + off) : 0;
+    const lift = walking ? Math.max(0, Math.cos(man.phase + off)) * 1.6 * U : 0;
+    ctx.beginPath();
+    ctx.moveTo(0, hipY);
+    ctx.lineTo(s * 4 * U, -lift - bob);
+    ctx.stroke();
+  }
+  // руки
+  ctx.strokeStyle = '#f2c9a0';
+  ctx.lineWidth = 2 * U;
+  for (const off of [Math.PI, 0]) {
+    const s = walking ? Math.sin(man.phase + off) : 0;
+    ctx.beginPath();
+    ctx.moveTo(0, shY + 2 * U);
+    ctx.lineTo(s * 3.5 * U, shY + 9 * U);
+    ctx.stroke();
+  }
+  // тело
+  ctx.fillStyle = '#e85d4a';
+  ctx.beginPath(); ctx.roundRect(-3.6 * U, shY, 7.2 * U, BODY * U, 1.6 * U); ctx.fill();
+  // голова
+  const hy = shY - HEAD_R * 0.85 * U;
+  ctx.fillStyle = '#f2c9a0';
+  ctx.beginPath(); ctx.arc(0, hy, HEAD_R * U, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#4a2f1c';                                   // волосы
+  ctx.beginPath(); ctx.arc(0, hy, HEAD_R * U, Math.PI * 1.02, Math.PI * 1.98); ctx.fill();
+  // глаз
+  ctx.strokeStyle = '#222'; ctx.fillStyle = '#222'; ctx.lineWidth = 0.6 * U;
+  const ex = 2.2 * U, ey = hy + 0.4 * U;
+  if (stunned) {
+    const r = 0.9 * U;
+    ctx.beginPath();
+    ctx.moveTo(ex - r, ey - r); ctx.lineTo(ex + r, ey + r);
+    ctx.moveTo(ex + r, ey - r); ctx.lineTo(ex - r, ey + r);
+    ctx.stroke();
+  } else {
+    ctx.beginPath(); ctx.arc(ex, ey, 0.7 * U, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawEgg() {
+  if (state === 'walk') return;
+  ctx.save();
+  ctx.translate(egg.x, egg.y);
+  ctx.rotate(egg.angle);
+  if (img.eggplant) {
+    const h = 9.2 * U;
+    const w = h * img.eggplant.width / img.eggplant.height;
+    ctx.drawImage(img.eggplant, -w / 2, -h / 2, w, h);
+  } else {
+    ctx.fillStyle = '#5b2a86';
+    ctx.beginPath(); ctx.ellipse(0, 0.6 * U, 3.3 * U, 4.4 * U, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.beginPath(); ctx.ellipse(-1.2 * U, 0, 0.8 * U, 2.4 * U, 0.15, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#3f9b3a';                                  // шапочка
+    ctx.beginPath();
+    ctx.ellipse(0, -3.6 * U, 2.6 * U, 1.3 * U, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(-0.5 * U, -5.8 * U, 1 * U, 2.4 * U);          // черенок
+  }
+  ctx.restore();
+}
+
+function star(cx, cy, r) {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + i * Math.PI / 5;
+    const rr = i % 2 ? r * 0.45 : r;
+    ctx.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawHitEffects() {
+  if (state !== 'hit') return;
+  const headTop = groundY() - MAN_H * U * manSquash();
+
+  if (hitT < 1.6) {                                              // звёздочки над головой
+    ctx.fillStyle = 'rgba(255, 213, 0, ' + Math.max(0, 1 - hitT / 1.6) + ')';
+    for (let i = 0; i < 3; i++) {
+      const a = hitT * 6 + i * 2.094;
+      star(man.x + Math.cos(a) * 6 * U, headTop - 3 * U + Math.sin(a) * 1.8 * U, 1.7 * U);
     }
-    if (f.y > H + 20) { lives--; if (lives <= 0) over = true; return false; }
-    return true;
-  });
+  }
+  if (hitT < 1.0) {                                              // «БОНК!»
+    const pop = Math.min(1, hitT * 8);
+    const scale = pop < 1 ? 0.4 + pop * 0.9 : 1.3 - Math.min(0.3, (hitT - 0.125) * 0.5);
+    const alpha = hitT < 0.7 ? 1 : 1 - (hitT - 0.7) / 0.3;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(man.x + 8 * U, headTop - 9 * U);
+    ctx.rotate(-0.12);
+    ctx.scale(scale, scale);
+    ctx.font = 'bold ' + 8 * U + 'px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 1.4 * U;
+    ctx.strokeStyle = '#7a1d1d';
+    ctx.fillStyle = '#ffe14d';
+    ctx.strokeText('БОНК!', 0, 0);
+    ctx.fillText('БОНК!', 0, 0);
+    ctx.restore();
+  }
 }
 
 function draw() {
-  ctx.fillStyle = '#0b1d2a';
-  ctx.fillRect(0, 0, W, H);
-  // вода
-  ctx.fillStyle = '#12405a';
-  ctx.fillRect(0, H - 50, W, 50);
-
-  // рыбки
-  ctx.fillStyle = '#ffb347';
-  for (const f of fish) {
-    ctx.beginPath();
-    ctx.ellipse(f.x, f.y, 14, 8, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(f.x + 12, f.y);
-    ctx.lineTo(f.x + 22, f.y - 7);
-    ctx.lineTo(f.x + 22, f.y + 7);
-    ctx.fill();
+  ctx.save();
+  if (state === 'hit' && hitT < 0.5) {                           // тряска экрана
+    const a = 2.5 * U * Math.exp(-8 * hitT);
+    ctx.translate((Math.random() - 0.5) * a, (Math.random() - 0.5) * a);
   }
+  drawBackground();
+  drawEggShadow();
+  drawMan();
+  drawEgg();
+  drawHitEffects();
+  ctx.restore();
 
-  // баклан
-  const py = H - 80;
-  ctx.fillStyle = '#1b1b1b';
-  ctx.beginPath();
-  ctx.ellipse(player.x, py, player.w / 2, player.h / 2, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillRect(player.x + 18, py - 38, 8, 34);          // шея
-  ctx.beginPath();
-  ctx.arc(player.x + 22, py - 40, 9, 0, Math.PI * 2);   // голова
-  ctx.fill();
-  ctx.fillStyle = '#e8a33d';
-  ctx.beginPath();
-  ctx.moveTo(player.x + 29, py - 42);
-  ctx.lineTo(player.x + 46, py - 38);
-  ctx.lineTo(player.x + 29, py - 36);
-  ctx.fill();                                            // клюв
-
-  // интерфейс
-  ctx.fillStyle = '#fff';
-  ctx.font = 'bold 22px sans-serif';
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.font = 3 * U + 'px sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText('Рыбок: ' + score, 16, 36);
-  ctx.textAlign = 'right';
-  ctx.fillText('Жизни: ' + lives, W - 16, 36);
-
-  if (over) {
-    ctx.fillStyle = 'rgba(0,0,0,0.6)';
-    ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = '#fff';
-    ctx.textAlign = 'center';
-    ctx.font = 'bold 34px sans-serif';
-    ctx.fillText('Игра окончена', W / 2, H / 2 - 10);
-    ctx.font = '20px sans-serif';
-    ctx.fillText('Счёт: ' + score + ' · тапни, чтобы начать заново', W / 2, H / 2 + 28);
-  }
+  ctx.fillText('тап — повторить', 2 * U, 4.5 * U);
 }
 
+let last = performance.now();
 function loop(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
